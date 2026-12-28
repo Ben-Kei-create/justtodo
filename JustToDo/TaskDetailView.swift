@@ -4,7 +4,9 @@ struct TaskDetailView: View {
     @State var id: UUID
     @EnvironmentObject private var store: TaskStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showEditor = false
+    @State private var confirmDelete = false
 
     private var index: Int? { store.sorted.firstIndex { $0.id == id } }
 
@@ -13,10 +15,15 @@ struct TaskDetailView: View {
             if let task = store.task(id) {
                 content(task)
             } else {
-                Text("タスクが見つかりません").foregroundStyle(Color.jtMute)
+                EmptyStateCard(
+                    title: "タスクが見つかりません",
+                    message: "削除されたか、一覧から外れた可能性があります。",
+                    actionTitle: "戻る"
+                ) { dismiss() }
+                .padding(20)
             }
         }
-        .background(Color.white)
+        .jtScreen()
         .navigationTitle("タスク詳細")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
@@ -24,18 +31,37 @@ struct TaskDetailView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button("編集する", systemImage: "pencil") { showEditor = true }
+                    Button(store.task(id)?.isDone == true ? "完了を取り消す" : "完了にする",
+                           systemImage: "checkmark.circle") {
+                        toggleDone()
+                    }
                     Button("削除する", systemImage: "trash", role: .destructive) {
-                        store.delete(id)
-                        dismiss()
+                        confirmDelete = true
                     }
                 } label: {
-                    Image(systemName: "ellipsis").accessibilityLabel("その他の操作")
+                    Image(systemName: "ellipsis.circle")
+                        .accessibilityLabel("その他の操作")
                 }
             }
         }
         .sheet(isPresented: $showEditor) {
             if let task = store.task(id) { TaskEditorView(editing: task) }
         }
+        .confirmationDialog("このタスクを削除しますか？", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("削除する", role: .destructive) {
+                Haptics.warning()
+                store.delete(id)
+                dismiss()
+            }
+        }
+    }
+
+    private func toggleDone() {
+        guard let task = store.task(id) else { return }
+        withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.78)) {
+            store.toggleDone(id)
+        }
+        if task.isDone { Haptics.light() } else { Haptics.success() }
     }
 
     private func move(_ delta: Int) {
@@ -66,11 +92,14 @@ struct TaskDetailView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         StateLabel(state: state)
                         Text(task.title)
-                            .font(.system(size: 24, weight: .bold))
+                            .font(.title2.weight(.bold))
+                            .foregroundStyle(Color.jtInk)
                             .lineLimit(2)
                             .minimumScaleFactor(0.7)
                         Text(task.rangeText())
-                            .font(.system(size: 17)).foregroundStyle(Color.jtMute).monospacedDigit()
+                            .font(.body)
+                            .foregroundStyle(Color.jtMute)
+                            .monospacedDigit()
                         TagChip(tag: task.tag)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -81,25 +110,40 @@ struct TaskDetailView: View {
                 if store.isWaitingToStart(task) {
                     if let late = store.lateText(task) {
                         Text("\(late)。遅れた分は赤で記録されます")
-                            .font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.jtRed)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.jtRed)
                     } else {
                         Text("開始から1分以内にスタートすれば遅刻になりません")
-                            .font(.system(size: 14)).foregroundStyle(Color.jtMute)
+                            .font(.subheadline)
+                            .foregroundStyle(Color.jtMute)
                     }
                 } else if let late = store.lateText(task) {
-                    Text("\(late)で記録済み").font(.system(size: 14)).foregroundStyle(Color.jtRed)
+                    Text("\(late)で記録済み")
+                        .font(.subheadline)
+                        .foregroundStyle(Color.jtRed)
                 }
 
                 if !task.note.isEmpty {
                     Text(task.note)
-                        .font(.system(size: 15))
+                        .font(.subheadline)
                         .foregroundStyle(Color.jtMute)
                         .padding(.horizontal, 4)
                 }
 
+                Button {
+                    toggleDone()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: task.isDone ? "arrow.uturn.backward.circle.fill" : "checkmark.circle.fill")
+                        Text(task.isDone ? "完了を取り消す" : "完了にする")
+                    }
+                }
+                .buttonStyle(FilledButtonStyle(fill: task.isDone ? .jtTrack : .jtBlue,
+                                               foreground: task.isDone ? .jtInk : .jtOnAccent))
+
                 HStack(spacing: 10) {
                     Button { showEditor = true } label: { Text("編集する") }
-                        .buttonStyle(FilledButtonStyle(fill: .white, foreground: .jtInk, stroke: .jtLine))
+                        .buttonStyle(FilledButtonStyle(fill: .jtCardFill, foreground: .jtInk, stroke: .jtLine))
                         .frame(width: 112)
                     NavigationLink(value: Route.focus(task.id)) {
                         HStack {
@@ -113,6 +157,7 @@ struct TaskDetailView: View {
                     .buttonStyle(FilledButtonStyle())
                     .disabled(task.isDone)
                     .opacity(task.isDone ? 0.4 : 1)
+                    .accessibilityHint(task.isDone ? "完了したタスクでは使えません" : "集中モードを開きます")
                 }
             }
             .padding(16)

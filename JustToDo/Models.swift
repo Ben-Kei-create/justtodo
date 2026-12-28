@@ -28,10 +28,25 @@ struct TaskItem: Identifiable, Codable, Hashable {
     var startedAt: Double? = nil
 
     var label: String { shortTitle.isEmpty ? String(title.prefix(6)) : shortTitle }
-    var duration: Int { endMin - startMin }
+    var duration: Int { max(1, endMin - startMin) }
 
     func rangeText(spaced: Bool = true) -> String {
         spaced ? "\(hm(startMin)) – \(hm(endMin))" : "\(hm(startMin))–\(hm(endMin))"
+    }
+
+    static func sanitized(_ task: TaskItem) -> TaskItem {
+        var copy = task
+        copy.title = copy.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if copy.title.isEmpty { copy.title = "無題のタスク" }
+        copy.shortTitle = copy.shortTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        copy.note = copy.note.trimmingCharacters(in: .whitespacesAndNewlines)
+        copy.startMin = min(max(copy.startMin, 0), 1438)
+        copy.endMin = min(max(copy.endMin, copy.startMin + 1), 1440)
+        copy.focusedSeconds = max(0, copy.focusedSeconds)
+        if let started = copy.startedAt {
+            copy.startedAt = min(max(started, 0), 1440)
+        }
+        return copy
     }
 
     static let samples: [TaskItem] = [
@@ -58,7 +73,7 @@ enum TaskState {
     var color: Color {
         switch self {
         case .running: return .jtBlue
-        case .past: return .orange
+        case .past: return .jtRed
         default: return .jtMute
         }
     }
@@ -74,34 +89,81 @@ final class TaskStore: ObservableObject {
         didSet { save() }
     }
     @Published var now = Date()
-    @Published var selectedID: UUID?
+    @Published var selectedID: UUID? {
+        didSet { persistSelection() }
+    }
 
     private let key = "tasks.v1"
+    private let backupKey = "tasks.v1.backup"
+    private let seededKey = "tasks.seeded"
+    private let selectedKey = "tasks.selectedID"
     private var offset: TimeInterval = 0
+    private var isReady = false
 
     init() {
-        if let data = UserDefaults.standard.data(forKey: key),
-           let decoded = try? JSONDecoder().decode([TaskItem].self, from: data) {
+        let defaults = UserDefaults.standard
+        if let data = defaults.data(forKey: key),
+           let decoded = Self.decode(data) {
             tasks = decoded
-        } else {
+        } else if let backup = defaults.data(forKey: backupKey),
+                  let decoded = Self.decode(backup) {
+            tasks = decoded
+        } else if defaults.data(forKey: key) != nil {
+            // Saved data exists but cannot be read. Keep an empty list instead of wiping with samples.
+            tasks = []
+        } else if !defaults.bool(forKey: seededKey) {
             tasks = TaskItem.samples
+            defaults.set(true, forKey: seededKey)
+        } else {
+            tasks = []
         }
+
+        if let raw = defaults.string(forKey: selectedKey) {
+            selectedID = UUID(uuidString: raw)
+        }
+
         // `-demoTime 10:10` pins the clock for screenshots and demos.
-        if let demo = UserDefaults.standard.string(forKey: "demoTime") {
+        if let demo = defaults.string(forKey: "demoTime") {
             let parts = demo.split(separator: ":").compactMap { Int($0) }
             if parts.count == 2,
                let target = Calendar.current.date(bySettingHour: parts[0], minute: parts[1], second: 0, of: Date()) {
                 offset = target.timeIntervalSinceNow
             }
         }
+        isReady = true
+        if defaults.data(forKey: key) == nil {
+            save()
+        }
         tick()
     }
 
+    private static func decode(_ data: Data) -> [TaskItem]? {
+        guard let decoded = try? JSONDecoder().decode([TaskItem].self, from: data) else { return nil }
+        return decoded.map(TaskItem.sanitized)
+    }
+
     private func save() {
+        guard isReady else { return }
+        let defaults = UserDefaults.standard
+        if let current = defaults.data(forKey: key) {
+            defaults.set(current, forKey: backupKey)
+        }
         if let data = try? JSONEncoder().encode(tasks) {
-            UserDefaults.standard.set(data, forKey: key)
+            defaults.set(data, forKey: key)
+        }
+        defaults.set(true, forKey: seededKey)
+    }
+
+    private func persistSelection() {
+        guard isReady else { return }
+        if let selectedID {
+            UserDefaults.standard.set(selectedID.uuidString, forKey: selectedKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: selectedKey)
         }
     }
+
+    func flush() { save(); persistSelection() }
 
     func tick() { now = Date().addingTimeInterval(offset) }
 
@@ -161,7 +223,10 @@ final class TaskStore: ObservableObject {
 
     // MARK: Selection
 
-    var sorted: [TaskItem] { tasks.sorted { $0.startMin < $1.startMin } }
+    var sorted: [TaskItem] { tasks.sorted { lhs, rhs in
+        if lhs.startMin == rhs.startMin { return lhs.title < rhs.title }
+        return lhs.startMin < rhs.startMin
+    } }
 
     func task(_ id: UUID?) -> TaskItem? {
         guard let id else { return nil }
@@ -194,6 +259,14 @@ final class TaskStore: ObservableObject {
 
     func next(after task: TaskItem) -> TaskItem? {
         sorted.first { $0.startMin >= task.endMin && $0.id != task.id && !$0.isDone }
+    }
+
+    func overlappingTitles(for task: TaskItem) -> [String] {
+        tasks.compactMap { other in
+            guard other.id != task.id else { return nil }
+            let overlaps = task.startMin < other.endMin && other.startMin < task.endMin
+            return overlaps ? other.title : nil
+        }
     }
 
     // MARK: Clock arcs
@@ -241,17 +314,25 @@ final class TaskStore: ObservableObject {
     // MARK: Mutations
 
     func upsert(_ task: TaskItem) {
-        if let i = tasks.firstIndex(where: { $0.id == task.id }) {
-            tasks[i] = task
+        let clean = TaskItem.sanitized(task)
+        if let i = tasks.firstIndex(where: { $0.id == clean.id }) {
+            tasks[i] = clean
         } else {
-            tasks.append(task)
+            tasks.append(clean)
         }
-        selectedID = task.id
+        selectedID = clean.id
     }
 
     func delete(_ id: UUID) {
         tasks.removeAll { $0.id == id }
         if selectedID == id { selectedID = nil }
+    }
+
+    func delete(at offsets: IndexSet, in list: [TaskItem]) {
+        offsets.forEach { index in
+            guard list.indices.contains(index) else { return }
+            delete(list[index].id)
+        }
     }
 
     func setDone(_ id: UUID, _ done: Bool) {
@@ -263,6 +344,28 @@ final class TaskStore: ObservableObject {
                 tasks[i].startedAt = min(max(nowMinutes, Double(tasks[i].startMin)), Double(tasks[i].endMin))
             }
             selectedID = nil
+        }
+    }
+
+    func toggleDone(_ id: UUID) {
+        guard let task = task(id) else { return }
+        setDone(id, !task.isDone)
+    }
+
+    /// Reorder the time-sorted list by packing each task's duration into the new sequence.
+    func move(from source: IndexSet, to destination: Int) {
+        var list = sorted
+        list.move(fromOffsets: source, toOffset: destination)
+        var cursor = list.map(\.startMin).min() ?? suggestedStart()
+        cursor = min(max(cursor, 0), 1380)
+        for item in list {
+            guard let i = tasks.firstIndex(where: { $0.id == item.id }) else { continue }
+            let duration = item.duration
+            let start = min(cursor, 1439)
+            let end = min(1440, start + duration)
+            tasks[i].startMin = start
+            tasks[i].endMin = max(start + 1, end)
+            cursor = tasks[i].endMin
         }
     }
 
@@ -282,6 +385,11 @@ final class TaskStore: ObservableObject {
 
     func resetSamples() {
         tasks = TaskItem.samples
+        selectedID = nil
+    }
+
+    func clearAll() {
+        tasks = []
         selectedID = nil
     }
 }

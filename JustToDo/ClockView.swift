@@ -37,7 +37,7 @@ struct ClockView: View {
     var handsMinutes: Double
     var caption: String? = nil
     var centerText: String = ""
-    var centerFont: Font = .system(size: 16, weight: .semibold)
+    var centerFont: Font = .subheadline.weight(.semibold)
     var labels: ClockLabels = .full
     /// Remaining fraction (0...1) of a running task, drawn as an inner arc.
     var remaining: Double? = nil
@@ -74,6 +74,7 @@ struct ClockView: View {
                         .font(.system(size: max(11, m.R * 0.095), weight: .medium))
                         .foregroundStyle(Color.jtInk)
                         .position(m.point(m.ri * 0.74, Double(n) * 30))
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 }
 
                 Canvas { ctx, _ in drawHands(&ctx, m) }
@@ -85,7 +86,7 @@ struct ClockView: View {
                 VStack(spacing: 1) {
                     if let caption {
                         Text(caption)
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.caption2.weight(.semibold))
                             .foregroundStyle(Color.jtMute)
                     }
                     if !centerText.isEmpty {
@@ -97,8 +98,9 @@ struct ClockView: View {
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 2)
-                .background(Color.white.opacity(0.88), in: RoundedRectangle(cornerRadius: 8))
+                .background(Color.jtBackground.opacity(0.92), in: RoundedRectangle(cornerRadius: 8))
                 .position(x: m.c.x, y: m.c.y + m.ri * 0.40)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             }
             .frame(width: W, height: H)
         }
@@ -155,7 +157,7 @@ struct ClockView: View {
             p.addArc(center: m.c, radius: m.ri - 13,
                      startAngle: .degrees(-90 + (1 - frac) * 360), endAngle: .degrees(270),
                      clockwise: false)
-            ctx.stroke(p, with: .color(Color.jtBlue.opacity(0.35)),
+            ctx.stroke(p, with: .color(Color.jtBlue.opacity(0.45)),
                        style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
         }
     }
@@ -189,7 +191,7 @@ struct ClockView: View {
                 let q = m.point(m.R - m.ringW * 0.25, a)
                 let dot = CGRect(x: q.x - 4, y: q.y - 4, width: 8, height: 8)
                 ctx.fill(Path(ellipseIn: dot), with: .color(.jtBlue))
-                ctx.stroke(Path(ellipseIn: dot), with: .color(.white), lineWidth: 1.5)
+                ctx.stroke(Path(ellipseIn: dot), with: .color(.jtBackground), lineWidth: 1.5)
             }
         }
     }
@@ -222,5 +224,7 @@ struct ClockView: View {
         }
         .frame(width: wL, height: hL, alignment: frameAlign)
         .position(x: cx, y: cy)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .accessibilityHidden(true)
     }
 }

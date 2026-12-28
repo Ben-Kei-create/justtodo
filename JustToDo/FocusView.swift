@@ -6,6 +6,7 @@ struct FocusView: View {
     let id: UUID
     @EnvironmentObject private var store: TaskStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var total: TimeInterval = 1
     @State private var remaining: TimeInterval = 0
@@ -23,10 +24,15 @@ struct FocusView: View {
             if let task = store.task(id) {
                 content(task)
             } else {
-                Text("タスクが見つかりません").foregroundStyle(Color.jtMute)
+                EmptyStateCard(
+                    title: "タスクが見つかりません",
+                    message: "集中モードを続ける対象がありません。",
+                    actionTitle: "戻る"
+                ) { dismiss() }
+                .padding(20)
             }
         }
-        .background(Color.white)
+        .jtScreen()
         .navigationTitle("集中モード")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
@@ -51,6 +57,7 @@ struct FocusView: View {
         remaining = store.state(task) == .running ? max(left, 1) : full
         lastTick = Date()
         UIApplication.shared.isIdleTimerDisabled = true
+        Haptics.medium()
     }
 
     private func tick() {
@@ -63,6 +70,7 @@ struct FocusView: View {
             running = false
             commit()
             showTimeUp = true
+            Haptics.warning()
         }
     }
 
@@ -75,6 +83,7 @@ struct FocusView: View {
     private func togglePause() {
         lastTick = Date()
         running.toggle()
+        Haptics.light()
         if !running { commit() }
     }
 
@@ -95,7 +104,7 @@ struct FocusView: View {
                 handsMinutes: store.nowMinutes,
                 caption: "残り",
                 centerText: remainingText,
-                centerFont: .system(size: 26, weight: .bold),
+                centerFont: .title3.weight(.bold),
                 remaining: remaining / total,
                 spoken: "残り\(remainingText)"
             )
@@ -107,11 +116,14 @@ struct FocusView: View {
                     StateLabel(state: .running, pausedText: running ? "進行中" : "一時停止中")
                         .opacity(running ? 1 : 0.7)
                     Text(task.title.hasSuffix("集中する") ? task.title : "\(task.title)に集中する")
-                        .font(.system(size: 24, weight: .bold))
+                        .font(.title2.weight(.bold))
+                        .foregroundStyle(Color.jtInk)
                         .lineLimit(2)
                         .minimumScaleFactor(0.7)
                     Text(task.rangeText())
-                        .font(.system(size: 17)).foregroundStyle(Color.jtMute).monospacedDigit()
+                        .font(.body)
+                        .foregroundStyle(Color.jtMute)
+                        .monospacedDigit()
                     TagChip(tag: task.tag)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -123,10 +135,11 @@ struct FocusView: View {
                             Text(running ? "一時停止" : "再開")
                         }
                     }
-                    .buttonStyle(FilledButtonStyle(fill: .white, foreground: .jtInk, stroke: .jtLine))
+                    .buttonStyle(FilledButtonStyle(fill: .jtCardFill, foreground: .jtInk, stroke: .jtLine))
                     Button {
                         commit()
                         store.setDone(id, true)
+                        Haptics.success()
                         dismiss()
                     } label: {
                         HStack(spacing: 8) {
@@ -142,6 +155,7 @@ struct FocusView: View {
             .padding(.horizontal, 14)
             .padding(.bottom, 8)
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: running)
     }
 
     /// Most minutes the task can still be pushed back today (it can't run past midnight).
@@ -156,20 +170,23 @@ struct FocusView: View {
         lastTick = Date()
         running = true
         showTimeUp = false
+        Haptics.medium()
     }
 
     /// Time ran out: never auto-complete — let the person decide.
     private var timeUpSheet: some View {
         VStack(spacing: 14) {
-            Text("予定の時間になりました").font(.system(size: 20, weight: .bold))
+            Text("予定の時間になりました")
+                .font(.title3.weight(.bold))
+                .foregroundStyle(Color.jtInk)
             Text("「\(store.task(id)?.title ?? "")」をどうしますか？")
-                .font(.system(size: 15)).foregroundStyle(Color.jtMute)
+                .font(.subheadline)
+                .foregroundStyle(Color.jtMute)
                 .multilineTextAlignment(.center)
             Button { extend(by: 5) } label: { Text("5分延長する") }
                 .buttonStyle(FilledButtonStyle(fill: .jtBlue))
                 .disabled(maxExtend < 1)
 
-            // Custom extension: spin the wheel, then confirm.
             HStack(spacing: 6) {
                 Picker("延長する分", selection: $customMinutes) {
                     ForEach(1...max(1, maxExtend), id: \.self) { Text("\($0)").tag($0) }
@@ -177,10 +194,10 @@ struct FocusView: View {
                 .pickerStyle(.wheel)
                 .frame(width: 92, height: 96)
                 .clipped()
-                Text("分").font(.system(size: 17, weight: .semibold))
+                Text("分").font(.body.weight(.semibold)).foregroundStyle(Color.jtInk)
                 Spacer(minLength: 4)
                 Button { extend(by: customMinutes) } label: { Text("延長する") }
-                    .buttonStyle(FilledButtonStyle(fill: .white, foreground: .jtBlue, stroke: .jtBlue))
+                    .buttonStyle(FilledButtonStyle(fill: .jtCardFill, foreground: .jtBlue, stroke: .jtBlue))
                     .frame(width: 128)
             }
             .padding(.horizontal, 12)
@@ -192,9 +209,10 @@ struct FocusView: View {
                     showTimeUp = false
                     dismiss()
                 } label: { Text("あとで") }
-                    .buttonStyle(FilledButtonStyle(fill: .white, foreground: .jtInk, stroke: .jtLine))
+                    .buttonStyle(FilledButtonStyle(fill: .jtCardFill, foreground: .jtInk, stroke: .jtLine))
                 Button {
                     store.setDone(id, true)
+                    Haptics.success()
                     showTimeUp = false
                     dismiss()
                 } label: { Text("完了にする") }
@@ -204,5 +222,8 @@ struct FocusView: View {
         .padding(24)
         .presentationDetents([.height(460)])
         .interactiveDismissDisabled()
+        .onAppear {
+            customMinutes = min(max(customMinutes, 1), max(1, maxExtend))
+        }
     }
 }
