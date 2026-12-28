@@ -4,6 +4,7 @@ import Combine
 struct ContentView: View {
     @StateObject private var store = TaskStore()
     @AppStorage("hasStarted") private var hasStarted = false
+    @Environment(\.scenePhase) private var scenePhase
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -11,23 +12,32 @@ struct ContentView: View {
             if hasStarted {
                 MainTabs()
             } else {
-                WelcomeView { hasStarted = true }
+                WelcomeView {
+                    Haptics.medium()
+                    hasStarted = true
+                }
             }
         }
         .environmentObject(store)
-        .preferredColorScheme(.light)
         .tint(.jtBlue)
         .onReceive(timer) { _ in store.tick() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { store.flush() }
+        }
     }
 }
 
 struct MainTabs: View {
     var body: some View {
         TabView {
-            Tab("今日", systemImage: "house.fill") { TodayView() }
-            Tab("タスク", systemImage: "checklist") { TaskListView() }
-            Tab("統計", systemImage: "chart.bar.fill") { StatsView() }
-            Tab("設定", systemImage: "gearshape") { SettingsView() }
+            TodayView()
+                .tabItem { Label("今日", systemImage: "house.fill") }
+            TaskListView()
+                .tabItem { Label("タスク", systemImage: "checklist") }
+            StatsView()
+                .tabItem { Label("統計", systemImage: "chart.bar.fill") }
+            SettingsView()
+                .tabItem { Label("設定", systemImage: "gearshape") }
         }
     }
 }

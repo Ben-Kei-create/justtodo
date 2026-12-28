@@ -28,12 +28,17 @@ struct TodayView: View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 0) {
                 header
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("今日").font(.system(size: 38, weight: .heavy))
-                    Text(dateText).font(.system(size: 15)).foregroundStyle(Color.jtMute)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("今日")
+                        .font(.largeTitle.weight(.heavy))
+                        .foregroundStyle(Color.jtInk)
+                    Text(dateText)
+                        .font(.subheadline)
+                        .foregroundStyle(Color.jtMute)
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 6)
+                .accessibilityElement(children: .combine)
 
                 let selected = store.selected
                 let half = selected.map { store.half(of: $0) } ?? store.nowHalf
@@ -51,46 +56,59 @@ struct TodayView: View {
                     TodayCard(task: selected)
                         .padding(.horizontal, 14)
                         .padding(.bottom, 8)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 } else {
                     emptyState
                 }
             }
-            .background(Color.white)
+            .jtScreen()
             .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $showEditor) { TaskEditorView() }
             .routeDestinations()
+            .animation(.spring(response: 0.38, dampingFraction: 0.86), value: store.selected?.id)
         }
     }
 
     private var header: some View {
         HStack {
             Text("JUST DO TIME")
-                .font(.system(size: 19, weight: .black))
+                .font(.title3.weight(.black))
                 .tracking(-0.5)
+                .foregroundStyle(Color.jtInk)
             Spacer()
-            Button { store.selectedID = nil } label: {
-                Image(systemName: "calendar").font(.system(size: 20))
+            Button {
+                Haptics.selection()
+                store.selectedID = nil
+            } label: {
+                Image(systemName: "calendar")
+                    .font(.title3)
+                    .frame(width: 44, height: 44)
             }
             .accessibilityLabel("今の予定に戻る")
-            Button { showEditor = true } label: {
-                Image(systemName: "plus").font(.system(size: 22, weight: .regular))
+            Button {
+                Haptics.light()
+                showEditor = true
+            } label: {
+                Image(systemName: "plus")
+                    .font(.title2)
+                    .frame(width: 44, height: 44)
             }
             .accessibilityLabel("タスクを追加")
-            .padding(.leading, 14)
         }
         .foregroundStyle(Color.jtInk)
-        .padding(.horizontal, 20)
-        .padding(.top, 8)
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
     }
 
     private var emptyState: some View {
-        VStack(spacing: 12) {
-            Text("今日のやることを登録しよう").font(.system(size: 17, weight: .semibold))
-            Button { showEditor = true } label: { Text("タスクを追加") }
-                .buttonStyle(FilledButtonStyle(fill: .jtBlue))
+        EmptyStateCard(
+            title: "今日のやることを登録しよう",
+            message: "時間を決めると、時計の円に予定が並びます。",
+            actionTitle: "タスクを追加"
+        ) {
+            Haptics.light()
+            showEditor = true
         }
-        .padding(16)
-        .jtCard()
         .padding(.horizontal, 14)
         .padding(.bottom, 8)
     }
@@ -99,6 +117,7 @@ struct TodayView: View {
 struct TodayCard: View {
     let task: TaskItem
     @EnvironmentObject private var store: TaskStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let state = store.state(task)
@@ -111,7 +130,7 @@ struct TodayCard: View {
                     VStack(alignment: .leading, spacing: 4) {
                         StateLabel(state: state)
                         Text(task.title)
-                            .font(.system(size: 24, weight: .bold))
+                            .font(.title2.weight(.bold))
                             .foregroundStyle(Color.jtInk)
                             .lineLimit(2)
                             .minimumScaleFactor(0.7)
@@ -126,7 +145,7 @@ struct TodayCard: View {
                                 Text(late).fontWeight(.bold).foregroundStyle(Color.jtRed)
                             }
                         }
-                        .font(.system(size: 16))
+                        .font(.callout)
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
@@ -141,27 +160,36 @@ struct TodayCard: View {
             }
 
             Button {
-                store.setDone(task.id, !task.isDone)
+                withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.78)) {
+                    store.toggleDone(task.id)
+                }
+                if task.isDone {
+                    Haptics.light()
+                } else {
+                    Haptics.success()
+                }
             } label: {
                 HStack(spacing: 10) {
                     Image(systemName: task.isDone ? "arrow.uturn.backward.circle.fill" : "checkmark.circle.fill")
+                        .symbolEffect(.bounce, value: task.isDone)
                     Text(task.isDone ? "完了を取り消す" : "このタスクを完了する")
                 }
             }
             .buttonStyle(FilledButtonStyle(fill: task.isDone ? .jtTrack : .jtBlue,
-                                           foreground: task.isDone ? .jtInk : .white))
+                                           foreground: task.isDone ? .jtInk : .jtOnAccent))
+            .accessibilityHint(task.isDone ? "未完了に戻します" : "この予定を完了にします")
 
             if let next = store.next(after: task) {
-                Divider()
+                Divider().overlay(Color.jtLine)
                 NavigationLink(value: Route.detail(next.id)) {
                     HStack(spacing: 10) {
                         Circle().fill(Color.jtMute).frame(width: 8, height: 8)
-                        Text("NEXT").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.jtMute)
-                        Text(hm(next.startMin)).font(.system(size: 14)).foregroundStyle(Color.jtMute).monospacedDigit()
-                        Text(next.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.jtInk)
+                        Text("NEXT").font(.caption.weight(.semibold)).foregroundStyle(Color.jtMute)
+                        Text(hm(next.startMin)).font(.footnote).foregroundStyle(Color.jtMute).monospacedDigit()
+                        Text(next.title).font(.subheadline.weight(.semibold)).foregroundStyle(Color.jtInk)
                             .lineLimit(1)
                         Spacer()
-                        Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
                             .foregroundStyle(Color.jtMute)
                     }
                     .contentShape(Rectangle())
